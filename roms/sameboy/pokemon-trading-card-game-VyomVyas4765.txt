@@ -1,0 +1,41 @@
+Game: Pokemon Trading Card Game (Game Boy Color)
+Emulator: SameBoy
+By: VyomVyas4765
+
+These only work during a duel, on the player's turn. They don't work in menus,
+the deck builder, the overworld, or while an attack is still playing out.
+
+
+1. Chat Calls It
+Viewer Trigger: !heads or !tails in chat. Voting stays open for 15 seconds.
+In-Game Result: The side with more votes decides the next coin flip in the duel,
+no matter whose attack it is for. If it's a tie, the coin flips normally.
+Conditions: Only one vote at a time. If the duel ends before another flip, the
+vote is thrown away.
+Cooldown: 3 minutes.
+
+
+2. Butterfingers
+Viewer Trigger: !drop
+In-Game Result: One random card from the player's hand is shuffled back into
+their deck.
+Conditions: Only if the player has 4 or more cards in hand, so they still have
+something to play.
+Cooldown: 3 minutes.
+
+
+3. Power Cut
+Viewer Trigger: !powercut, from 3 different viewers within 20 seconds.
+In-Game Result: The player can't attach an Energy card this turn. Energy that is
+already attached still works.
+Conditions: Only before the player has attached Energy that turn, and not on the
+same turn as Butterfingers. At most twice per duel.
+Cooldown: 4 minutes.
+
+
+4. Lucky Draw (this one helps the player)
+Viewer Trigger: !draw
+In-Game Result: The player draws one extra card.
+Conditions: Only if the player has 3 or fewer cards in hand and at least 5 cards
+left in the deck.
+Cooldown: 3 minutes.
