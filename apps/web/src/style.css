@@ -223,15 +223,23 @@ kbd {
 }
 .effect-item {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
   gap: 0.4rem 0.8rem;
-  padding: 0.45rem 0.6rem;
+  padding: 0.5rem 0.65rem;
   background: #101822;
   border: 1px solid #243547;
   border-radius: 0.4rem;
   font-size: 0.85rem;
+}
+.effect-item-active {
+  border-color: #93eed1;
+  background: #132830;
+}
+.effect-info {
+  display: grid;
+  gap: 0.15rem;
 }
 .effect-title {
   font-weight: 600;
@@ -241,4 +249,57 @@ kbd {
   font-family: monospace;
   font-size: 0.78rem;
   color: #93eed1;
+}
+.effect-trigger {
+  padding: 0.35rem 0.7rem;
+  font-size: 0.8rem;
+}
+.effect-trigger.active {
+  background: #93eed1;
+  color: #102530;
+}
+.effect-trigger:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+.active-effect-banner {
+  padding: 0.55rem 0.75rem;
+  border-radius: 0.5rem;
+  background: #122d2d;
+  border: 1px solid #93eed1;
+  display: grid;
+  gap: 0.35rem;
+  font-size: 0.85rem;
+}
+.active-effect-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  color: #e6f7f1;
+}
+.active-dot {
+  width: 0.55rem;
+  height: 0.55rem;
+  border-radius: 999px;
+  background: #93eed1;
+}
+.active-effect-meta {
+  margin-left: auto;
+  font-family: monospace;
+  font-size: 0.78rem;
+  color: #93eed1;
+}
+.piece-pill {
+  display: inline-block;
+  padding: 0.05rem 0.4rem;
+  border-radius: 0.25rem;
+  background: #93eed1;
+  color: #102530;
+  font-weight: 700;
+}
+.effect-feedback {
+  margin: 0;
+  font-size: 0.8rem;
+  color: #f4c686;
 }

@@ -1,8 +1,10 @@
 import { isAlias, isMap, isPair, isScalar, isSeq, parseAllDocuments } from "yaml";
 import { z } from "zod";
 import {
+  ALLOWED_GAME_STATES,
   ALLOWED_HARDWARE_TARGETS,
   GAMEBOY_BUTTONS,
+  TETROMINO_PIECES,
   describeMemoryRegion,
   formatHexAddress,
   isAllowedMemoryAddress,
@@ -37,6 +39,11 @@ const allowedAddressSchema = z
 const leafGuardSchema = z.discriminatedUnion("type", [
   z.strictObject({
     type: z.literal("always"),
+  }),
+  z.strictObject({
+    type: z.literal("stateFlag"),
+    flag: z.enum(ALLOWED_GAME_STATES),
+    equals: z.boolean().default(true),
   }),
   z.strictObject({
     type: z.literal("memEquals"),
@@ -150,6 +157,20 @@ export const effectOperationSchema = z.discriminatedUnion("type", [
     type: z.literal("inputRemap"),
     mappings: buttonMapSchema,
   }),
+  z.strictObject({
+    type: z.literal("spawnRandomPiece"),
+    pieces: z
+      .array(z.enum(TETROMINO_PIECES))
+      .min(1)
+      .max(TETROMINO_PIECES.length)
+      .refine(
+        (items) => new Set(items).size === items.length,
+        "pieces must not contain duplicate tetromino ids",
+      )
+      .default([...TETROMINO_PIECES]),
+    intervalFrames: z.number().int().min(1).max(600).default(60),
+    maxSpawns: z.number().int().min(1).max(64).optional(),
+  }),
 ]);
 
 export const effectDefinitionSchema = z
@@ -163,15 +184,19 @@ export const effectDefinitionSchema = z
     label: z.string().trim().min(1).max(80),
     description: z.string().trim().min(1).max(200).optional(),
     cooldown: z.number().int().min(0).max(3600),
+    cooldownFrames: z.number().int().min(0).max(216000).optional(),
     duration: z.number().int().min(0).max(600),
+    durationFrames: z.number().int().min(0).max(36000).optional(),
     guard: effectGuardSchema,
     operation: effectOperationSchema,
   })
   .superRefine((effect, ctx) => {
+    const effectiveDuration = effect.durationFrames ?? effect.duration;
     if (
       (effect.operation.type === "freeze8" ||
-        effect.operation.type === "inputRemap") &&
-      effect.duration <= 0
+        effect.operation.type === "inputRemap" ||
+        effect.operation.type === "spawnRandomPiece") &&
+      effectiveDuration <= 0
     ) {
       ctx.addIssue({
         code: "custom",
@@ -187,7 +212,7 @@ function checkGuardWramBanks(
   basePath: (string | number)[],
   ctx: z.RefinementCtx,
 ): void {
-  if (guard.type === "always") return;
+  if (guard.type === "always" || guard.type === "stateFlag") return;
   if (guard.type === "all") {
     guard.conditions.forEach((condition, idx) => {
       checkGuardWramBanks(

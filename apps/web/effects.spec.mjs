@@ -1,6 +1,10 @@
 import { createHash } from "node:crypto";
 import { expect, test } from "@playwright/test";
-import { counterCartridge, testCartridge } from "./test-cartridge.mjs";
+import {
+  counterCartridge,
+  testCartridge,
+  tetrisSampleCartridge,
+} from "./test-cartridge.mjs";
 
 function sha256Hex(buffer) {
   return createHash("sha256").update(buffer).digest("hex");
@@ -115,4 +119,36 @@ test("computes ROM SHA-256 locally, matches exact effect pack, shows No compatib
   const pageAudit = await page.evaluate(() => window.__networkAudit);
   expect(networkEvents).toEqual([]);
   expect(pageAudit).toEqual([]);
+});
+
+test("matches Tetris sample pack by SHA-256, activates Random Blocks on a frame boundary, and shows active UI indicator", async ({
+  page,
+}, testInfo) => {
+  const tetris = tetrisSampleCartridge();
+  const tetrisHash = sha256Hex(tetris.buffer);
+
+  await page.getByLabel("Local ROM").setInputFiles(tetris);
+  await expect(page.getByRole("status").first()).toContainText(
+    "Loaded TetrisSample.gb",
+  );
+  await expect(page.getByTestId("rom-sha256")).toHaveText(tetrisHash);
+  await expect(page.getByTestId("effect-pack-status")).toHaveText(
+    "Tetris Sample Pack (v1.0.0)",
+  );
+
+  const trigger = page.getByTestId("trigger-effect-random-blocks");
+  await expect(trigger).toBeEnabled();
+  await trigger.click();
+
+  await expect(page.getByTestId("active-effect-banner")).toContainText(
+    "Active: Random Blocks",
+  );
+  const pieceText = await page.getByTestId("spawned-piece").innerText();
+  expect(["I", "O", "T", "S", "Z", "J", "L"]).toContain(pieceText.trim());
+  await expect(trigger).toBeDisabled();
+
+  await testInfo.attach("Tetris Random Blocks active UI", {
+    body: await page.screenshot({ fullPage: true }),
+    contentType: "image/png",
+  });
 });

@@ -1,0 +1,30 @@
+formatVersion: 1
+packVersion: "1.0.0"
+name: "Tetris Sample Pack"
+description: "Sample pack for the synthetic TetrisSample.gb cartridge with a guarded Random Blocks effect (no copyrighted ROM or invented memory addresses)."
+hardware: dmg
+romSha256: "1d43ed30f7baf22946cdf656d9c6bf26f46674af8fb5f7cfc3d2d9ed91bbd262"
+effects:
+  - id: random-blocks
+    label: "Random Blocks"
+    description: "Spawns validated random tetromino pieces while gameplay is active."
+    cooldown: 10
+    cooldownFrames: 600
+    duration: 5
+    durationFrames: 300
+    guard:
+      type: stateFlag
+      flag: activeGameplay
+      equals: true
+    operation:
+      type: spawnRandomPiece
+      pieces:
+        - I
+        - O
+        - T
+        - S
+        - Z
+        - J
+        - L
+      intervalFrames: 30
+      maxSpawns: 10

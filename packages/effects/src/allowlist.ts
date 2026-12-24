@@ -34,11 +34,19 @@ export const ALLOWED_OPERATIONS = [
   "bit8",
   "freeze8",
   "inputRemap",
+  "spawnRandomPiece",
 ] as const;
 export type AllowedOperationType = (typeof ALLOWED_OPERATIONS)[number];
 
+export const TETROMINO_PIECES = ["I", "O", "T", "S", "Z", "J", "L"] as const;
+export type TetrominoPiece = (typeof TETROMINO_PIECES)[number];
+
+export const ALLOWED_GAME_STATES = ["activeGameplay"] as const;
+export type AllowedGameState = (typeof ALLOWED_GAME_STATES)[number];
+
 export const ALLOWED_GUARD_TYPES = [
   "always",
+  "stateFlag",
   "memEquals",
   "memNotEquals",
   "memRange",

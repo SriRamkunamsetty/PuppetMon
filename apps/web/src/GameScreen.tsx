@@ -1,5 +1,10 @@
 import React, { useCallback, useEffect, useId, useRef, useState } from "react";
-import type { EffectPack } from "@pocket-party/effects";
+import {
+  EffectScheduler,
+  type EffectPack,
+  type EffectSchedulerSnapshot,
+  type GameBoyButton,
+} from "@pocket-party/effects";
 import type { SameBoyModule } from "../../../packages/sameboy-wasm";
 import { NO_COMPATIBLE_PACK_MESSAGE } from "./effectPacks";
 import {
@@ -27,6 +32,21 @@ const keys = new Map([
   ["Backspace", 6],
   ["Enter", 7],
 ]);
+
+const keyIndexToButton: readonly GameBoyButton[] = [
+  "right",
+  "left",
+  "up",
+  "down",
+  "a",
+  "b",
+  "select",
+  "start",
+];
+
+const buttonToKeyIndex = new Map<GameBoyButton, number>(
+  keyIndexToButton.map((button, index) => [button, index]),
+);
 
 function modelName(model: number): string {
   return model === MODEL_CGB_E ? "CGB (Game Boy Color)" : "DMG (Game Boy)";
@@ -61,8 +81,11 @@ export function GameScreen({
   initialHasSaveState?: boolean;
 }) {
   const canvas = useRef<HTMLCanvasElement>(null);
-  const heldRef = useRef<Set<number>>(new Set());
+  const heldByCodeRef = useRef<Map<string, number>>(new Map());
   const batterySaveInFlight = useRef<Promise<void> | null>(null);
+  const schedulerRef = useRef<EffectScheduler | null>(null);
+  const frameIndexRef = useRef(0);
+  const pausedRef = useRef(false);
   const modelSelectId = useId();
 
   const width = core._sb_width(handle);
@@ -89,6 +112,41 @@ export function GameScreen({
   );
   const [storageError, setStorageError] = useState(initialStorageError);
   const [saveBusy, setSaveBusy] = useState(false);
+  const [effectSnapshot, setEffectSnapshot] =
+    useState<EffectSchedulerSnapshot | null>(null);
+  const [effectFeedback, setEffectFeedback] = useState("");
+
+  useEffect(() => {
+    pausedRef.current = paused;
+  }, [paused]);
+
+  useEffect(() => {
+    frameIndexRef.current = 0;
+    if (!effectPack) {
+      schedulerRef.current?.clear();
+      schedulerRef.current = null;
+      setEffectSnapshot(null);
+      setEffectFeedback("");
+      return;
+    }
+
+    const usualRate = core._sb_frame_rate(handle);
+    const scheduler = new EffectScheduler({
+      pack: effectPack,
+      romSha256,
+      fps: usualRate > 0 ? usualRate : 59.7275,
+    });
+    schedulerRef.current = scheduler;
+    setEffectSnapshot(scheduler.getSnapshot(0));
+    setEffectFeedback("");
+
+    return () => {
+      scheduler.clear();
+      if (schedulerRef.current === scheduler) {
+        schedulerRef.current = null;
+      }
+    };
+  }, [core, handle, effectPack, romSha256]);
 
   useEffect(() => {
     setPaused(false);
@@ -179,9 +237,45 @@ export function GameScreen({
   }, [hasBattery, flushBatterySave]);
 
   const releaseAllKeys = useCallback(() => {
-    for (const key of heldRef.current) core._sb_set_key(handle, key, 0);
-    heldRef.current.clear();
+    for (const key of heldByCodeRef.current.values()) {
+      core._sb_set_key(handle, key, 0);
+    }
+    heldByCodeRef.current.clear();
   }, [core, handle]);
+
+  const clearScheduler = useCallback(() => {
+    const scheduler = schedulerRef.current;
+    frameIndexRef.current = 0;
+    if (!scheduler) {
+      setEffectSnapshot(null);
+      return;
+    }
+    scheduler.reset();
+    setEffectSnapshot(scheduler.getSnapshot(0));
+    setEffectFeedback("");
+  }, []);
+
+  const handleTriggerEffect = useCallback((effectId: string) => {
+    const scheduler = schedulerRef.current;
+    if (!scheduler) return;
+    const result = scheduler.enqueue(effectId, frameIndexRef.current);
+    if (!result.ok) {
+      const reasonText =
+        result.reason === "on_cooldown"
+          ? `Cooldown active (${result.cooldownRemainingFrames ?? 0} frames remaining)`
+          : result.reason === "already_active"
+            ? "Effect is already active"
+            : result.reason === "already_queued"
+              ? "Effect is already queued for the next frame"
+              : result.reason === "rom_mismatch"
+                ? "Loaded ROM does not match effect pack"
+                : "Unknown effect";
+      setEffectFeedback(reasonText);
+      return;
+    }
+    setEffectFeedback("");
+    setEffectSnapshot(scheduler.getSnapshot(frameIndexRef.current));
+  }, []);
 
   const renderSingleFrame = useCallback(() => {
     const screen = canvas.current;
@@ -208,6 +302,7 @@ export function GameScreen({
   function handleReset() {
     setControlError("");
     releaseAllKeys();
+    clearScheduler();
     void flushBatterySave(false);
     if (!core._sb_reset(handle)) {
       setControlError(core.UTF8ToString(core._sb_get_last_error()));
@@ -224,6 +319,7 @@ export function GameScreen({
   function handleModelChange(nextModel: number) {
     setControlError("");
     releaseAllKeys();
+    clearScheduler();
     void flushBatterySave(false);
     if (!core._sb_set_model(handle, nextModel)) {
       setControlError(core.UTF8ToString(core._sb_get_last_error()));
@@ -267,6 +363,7 @@ export function GameScreen({
       const record = await loadSaveStateRecord(romSha256);
       restoreSaveStateIntoCore(core, handle, record, romSha256);
       releaseAllKeys();
+      clearScheduler();
       setActiveModel(core._sb_model(handle));
       if (paused) {
         renderSingleFrame();
@@ -312,13 +409,50 @@ export function GameScreen({
       }
 
       let lastAddress = 0;
+      let shouldSyncSnapshot = false;
+      let latestRejection = "";
       while (accumulator >= targetInterval) {
+        const scheduler = schedulerRef.current;
+        if (scheduler) {
+          const tickFrame = frameIndexRef.current;
+          const tickResult = scheduler.tick(tickFrame, {
+            isStateFlag: (flag) =>
+              flag === "activeGameplay" && !pausedRef.current,
+          });
+          if (tickResult.rejected.length > 0) {
+            latestRejection =
+              tickResult.rejected[tickResult.rejected.length - 1].detail ??
+              "Effect blocked by guard";
+          }
+          const snap = scheduler.getSnapshot(tickFrame);
+          if (
+            tickResult.started.length > 0 ||
+            tickResult.stopped.length > 0 ||
+            tickResult.rejected.length > 0 ||
+            tickResult.spawnedPieces.length > 0 ||
+            ((snap.active.length > 0 || snap.cooldowns.length > 0) &&
+              tickFrame % 6 === 0)
+          ) {
+            shouldSyncSnapshot = true;
+          }
+        }
+
         const address = core._sb_frame(handle);
         if (!address) return;
+        frameIndexRef.current += 1;
         lastAddress = address;
         const durationMs = core._sb_frame_duration_ms(handle);
         targetInterval = durationMs > 0 ? durationMs : nominalInterval;
         accumulator -= targetInterval;
+      }
+
+      if (latestRejection) {
+        setEffectFeedback(latestRejection);
+      }
+      if (shouldSyncSnapshot && schedulerRef.current) {
+        setEffectSnapshot(
+          schedulerRef.current.getSnapshot(frameIndexRef.current),
+        );
       }
 
       if (lastAddress) {
@@ -331,10 +465,20 @@ export function GameScreen({
       request = requestAnimationFrame(draw);
     }
 
-    const held = heldRef.current;
+    const heldByCode = heldByCodeRef.current;
+    function resolveMappedKey(rawKey: number): number | null {
+      const remap = schedulerRef.current?.getActiveInputRemap();
+      if (!remap) return rawKey;
+      const button = keyIndexToButton[rawKey];
+      if (!button || !(button in remap)) return rawKey;
+      const mapped = remap[button];
+      if (mapped === null) return null;
+      return mapped ? (buttonToKeyIndex.get(mapped) ?? rawKey) : rawKey;
+    }
+
     function press(event: KeyboardEvent) {
-      const key = keys.get(event.code);
-      if (key === undefined || event.ctrlKey || event.metaKey || event.altKey)
+      const rawKey = keys.get(event.code);
+      if (rawKey === undefined || event.ctrlKey || event.metaKey || event.altKey)
         return;
       if (
         event.target instanceof HTMLElement &&
@@ -342,14 +486,18 @@ export function GameScreen({
       )
         return;
       event.preventDefault();
-      if (event.repeat || held.has(key)) return;
-      held.add(key);
-      core._sb_set_key(handle, key, 1);
+      if (event.repeat || heldByCode.has(event.code)) return;
+      const mappedKey = resolveMappedKey(rawKey);
+      if (mappedKey === null) return;
+      heldByCode.set(event.code, mappedKey);
+      core._sb_set_key(handle, mappedKey, 1);
     }
     function release(event: KeyboardEvent) {
-      const key = keys.get(event.code);
-      if (key !== undefined && held.delete(key))
-        core._sb_set_key(handle, key, 0);
+      const pressedKey = heldByCode.get(event.code);
+      if (pressedKey !== undefined) {
+        heldByCode.delete(event.code);
+        core._sb_set_key(handle, pressedKey, 0);
+      }
     }
     function clear() {
       releaseAllKeys();
@@ -500,18 +648,96 @@ export function GameScreen({
           </code>
         </div>
 
+        {effectSnapshot && effectSnapshot.active.length > 0 && (
+          <div
+            className="active-effect-banner"
+            role="status"
+            data-testid="active-effect-banner"
+          >
+            {effectSnapshot.active.map((active) => {
+              const remainingFrames = Math.max(
+                0,
+                active.endFrame - effectSnapshot.frameIndex,
+              );
+              return (
+                <div key={active.id} className="active-effect-row">
+                  <span className="active-dot" aria-hidden="true" />
+                  <strong>Active: {active.label}</strong>
+                  <span className="active-effect-meta">
+                    {remainingFrames}f left
+                    {active.lastPiece ? (
+                      <>
+                        {" "}· piece{" "}
+                        <span
+                          className="piece-pill"
+                          data-testid="spawned-piece"
+                        >
+                          {active.lastPiece}
+                        </span>
+                      </>
+                    ) : null}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        )}
+
         {effectPack && (
           <ul className="effect-list" data-testid="effect-list">
-            {effectPack.effects.map((effect) => (
-              <li key={effect.id} className="effect-item">
-                <span className="effect-title">{effect.label}</span>
-                <span className="effect-meta">
-                  {effect.operation.type} · cooldown {effect.cooldown}s
-                  {effect.duration > 0 ? ` · ${effect.duration}s duration` : ""}
-                </span>
-              </li>
-            ))}
+            {effectPack.effects.map((effect) => {
+              const active = effectSnapshot?.active.find(
+                (item) => item.id === effect.id,
+              );
+              const pending =
+                effectSnapshot?.pendingIds.includes(effect.id) ?? false;
+              const cooldown = effectSnapshot?.cooldowns.find(
+                (item) => item.effectId === effect.id,
+              );
+              const isBlocked = Boolean(active || pending || cooldown || paused);
+              const buttonLabel = active
+                ? "Active"
+                : pending
+                  ? "Queued…"
+                  : cooldown
+                    ? `Cooldown (${Math.ceil(cooldown.remainingFrames / (schedulerRef.current?.fps ?? 59.7275))}s)`
+                    : "Trigger";
+
+              return (
+                <li
+                  key={effect.id}
+                  className={
+                    active ? "effect-item effect-item-active" : "effect-item"
+                  }
+                >
+                  <div className="effect-info">
+                    <span className="effect-title">{effect.label}</span>
+                    <span className="effect-meta">
+                      {effect.operation.type} · cooldown {effect.cooldown}s
+                      {effect.duration > 0
+                        ? ` · ${effect.duration}s duration`
+                        : ""}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    className={active ? "effect-trigger active" : "secondary effect-trigger"}
+                    data-testid={`trigger-effect-${effect.id}`}
+                    disabled={isBlocked}
+                    onClick={() => handleTriggerEffect(effect.id)}
+                  >
+                    {buttonLabel}
+                  </button>
+                </li>
+              );
+            })}
           </ul>
+        )}
+
+        {effectFeedback && (
+          <p className="effect-feedback" role="status" data-testid="effect-feedback">
+            {effectFeedback}
+          </p>
         )}
       </section>
 
